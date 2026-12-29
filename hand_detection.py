@@ -1,9 +1,10 @@
 
 import cv2
 import mediapipe as mp
+import math
 
 # Load hand image
-image = cv2.imread("two_fingers.jpg")
+image = cv2.imread("only_thumb.jpg")
 
 if image is None:
     print("Hand image not found!")
@@ -36,11 +37,47 @@ connections = [
     (0, 17)
 ]
 
-# Finger landmark IDs
-finger_tips = [8, 12, 16, 20]
-finger_joints = [6, 10, 14, 18]
-
+# Finger names
 finger_names = ["Index", "Middle", "Ring", "Pinky"]
+
+
+# Calculate angle between three points
+def calculate_angle(a, b, c):
+
+    ba = (a[0] - b[0], a[1] - b[1])
+    bc = (c[0] - b[0], c[1] - b[1])
+
+    dot_product = ba[0] * bc[0] + ba[1] * bc[1]
+
+    magnitude_ba = math.sqrt(
+        ba[0] ** 2 + ba[1] ** 2
+    )
+
+    magnitude_bc = math.sqrt(
+        bc[0] ** 2 + bc[1] ** 2
+    )
+
+    if magnitude_ba == 0 or magnitude_bc == 0:
+        return 0
+
+    cosine_angle = dot_product / (magnitude_ba * magnitude_bc)
+    cosine_angle = max(-1, min(1, cosine_angle))
+
+    angle = math.degrees(math.acos(cosine_angle))
+
+    return angle
+
+
+# Calculate distance between two points
+def calculate_distance(a, b):
+
+    distance = math.sqrt(
+        (a[0] - b[0]) ** 2 +
+        (a[1] - b[1]) ** 2
+    )
+
+    return distance
+
 
 # Create hand detector
 with HandLandmarker.create_from_options(options) as detector:
@@ -64,7 +101,7 @@ with HandLandmarker.create_from_options(options) as detector:
 
         points = []
 
-        # Convert normalized coordinates to pixels
+        # Convert normalized coordinates to pixel coordinates
         for landmark in hand_landmarks:
             x = int(landmark.x * width)
             y = int(landmark.y * height)
@@ -90,47 +127,228 @@ with HandLandmarker.create_from_options(options) as detector:
                 -1
             )
 
-        # Detect fingers
-        finger_count = 0
+        # Detect four fingers using angles
+        finger_status = []
 
-        for i in range(4):
-            tip_y = points[finger_tips[i]][1]
-            joint_y = points[finger_joints[i]][1]
+        finger_angles = [
+            (5, 6, 8),       # Index
+            (9, 10, 12),     # Middle
+            (13, 14, 16),    # Ring
+            (17, 18, 20)     # Pinky
+        ]
 
-            if tip_y < joint_y:
-                status = "OPEN"
-                finger_count += 1
+        for i, (a, b, c) in enumerate(finger_angles):
+
+            angle = calculate_angle(
+                points[a],
+                points[b],
+                points[c]
+            )
+
+            if angle > 150:
+                status = 1
             else:
-                status = "CLOSED"
+                status = 0
 
-            print(f"{finger_names[i]}: {status}")
+            finger_status.append(status)
 
-        # Detect thumb
-        thumb_tip_x = points[4][0]
-        thumb_joint_x = points[3][0]
+            print(f"{finger_names[i]} angle: {angle:.2f}°")
 
-        if thumb_tip_x < thumb_joint_x:
-            thumb_status = "OPEN"
-            finger_count += 1
-        else:
-            thumb_status = "CLOSED"
-
-        print("Thumb:", thumb_status)
-        print("Total open fingers:", finger_count)
-
-        # Display finger count
-        cv2.putText(
-            image,
-            f"Open Fingers: {finger_count}",
-            (20, 40),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.8,
-            (255, 0, 0),
-            2
+        # Thumb detection
+        thumb_angle = calculate_angle(
+            points[2],
+            points[3],
+            points[4]
         )
 
+        thumb_tip_distance = calculate_distance(
+            points[4],
+            points[5]
+        )
+
+        thumb_base_distance = calculate_distance(
+            points[2],
+            points[5]
+        )
+
+        # Calculate thumb distance ratio
+        thumb_ratio = (
+            thumb_tip_distance / thumb_base_distance
+            if thumb_base_distance > 0 else 0
+        )
+
+        # Determine whether thumb is extended
+        if thumb_angle > 140 and thumb_ratio > 1.5:
+            thumb_status = 1
+        else:
+            thumb_status = 0
+
+        print(f"Thumb angle: {thumb_angle:.2f}°")
+        print(f"Thumb ratio: {thumb_ratio:.2f}")
+        print(f"Thumb status: {thumb_status}")
+
+        # Combine all finger statuses
+        fingers = [thumb_status] + finger_status
+
+        # Count open fingers
+        finger_count = sum(fingers)
+
+        # Recognize gestures
+        if fingers == [1, 1, 1, 1, 1]:
+            gesture = "OPEN PALM"
+
+        elif fingers == [0, 0, 0, 0, 0]:
+            gesture = "FIST"
+
+        elif finger_status == [1, 1, 0, 0]:
+            gesture = "PEACE"
+
+        elif fingers == [1, 0, 0, 0, 0]:
+            gesture = "THUMBS UP"
+
+        elif finger_status == [1, 0, 0, 0]:
+            gesture = "POINTING"
+
+        else:
+            gesture = "UNKNOWN"
+
+        print("Finger status:", fingers)
+        print("Open fingers:", finger_count)
+        print("Detected gesture:", gesture)
+
+        
+
+# =====================================
+# RESPONSIVE VISUAL GESTURE DASHBOARD
+# =====================================
+
+# Calculate dashboard scale based on image width
+scale = width / 900
+
+# Dashboard dimensions
+panel_x = int(20 * scale)
+panel_y = int(20 * scale)
+panel_width = int(width * 0.55)
+panel_height = int(420 * scale)
+
+# Create dark dashboard background
+overlay = image.copy()
+
+cv2.rectangle(
+    overlay,
+    (panel_x, panel_y),
+    (panel_x + panel_width, panel_y + panel_height),
+    (25, 25, 25),
+    -1
+)
+
+# Blend overlay with original image
+image = cv2.addWeighted(
+    overlay,
+    0.90,
+    image,
+    0.10,
+    0
+)
+
+# Dashboard title
+cv2.putText(
+    image,
+    "GESTURE RECOGNITION DASHBOARD",
+    (panel_x + int(20 * scale), panel_y + int(45 * scale)),
+    cv2.FONT_HERSHEY_SIMPLEX,
+    0.85 * scale,
+    (255, 255, 255),
+    max(1, int(2 * scale))
+)
+
+# Separator
+cv2.line(
+    image,
+    (panel_x + int(20 * scale), panel_y + int(65 * scale)),
+    (panel_x + panel_width - int(20 * scale), panel_y + int(65 * scale)),
+    (150, 150, 150),
+    max(1, int(scale))
+)
+
+# Display detected gesture
+cv2.putText(
+    image,
+    f"GESTURE: {gesture}",
+    (panel_x + int(20 * scale), panel_y + int(115 * scale)),
+    cv2.FONT_HERSHEY_SIMPLEX,
+    1.0 * scale,
+    (0, 255, 255),
+    max(2, int(3 * scale))
+)
+
+# Display finger count
+cv2.putText(
+    image,
+    f"OPEN FINGERS: {finger_count}/5",
+    (panel_x + int(20 * scale), panel_y + int(165 * scale)),
+    cv2.FONT_HERSHEY_SIMPLEX,
+    0.8 * scale,
+    (255, 255, 255),
+    max(1, int(2 * scale))
+)
+
+# Separator
+cv2.line(
+    image,
+    (panel_x + int(20 * scale), panel_y + int(190 * scale)),
+    (panel_x + panel_width - int(20 * scale), panel_y + int(190 * scale)),
+    (150, 150, 150),
+    max(1, int(scale))
+)
+
+# Finger names
+display_names = [
+    "Thumb",
+    "Index",
+    "Middle",
+    "Ring",
+    "Pinky"
+]
+
+# Display finger statuses
+for i, status in enumerate(fingers):
+
+    y_position = panel_y + int((235 + i * 35) * scale)
+
+    if status == 1:
+        status_text = "OPEN"
+        status_color = (0, 255, 0)
+    else:
+        status_text = "CLOSED"
+        status_color = (0, 0, 255)
+
+    # Draw finger name
+    cv2.putText(
+        image,
+        display_names[i],
+        (panel_x + int(20 * scale), y_position),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.75 * scale,
+        (255, 255, 255),
+        max(1, int(2 * scale))
+    )
+
+    # Draw finger status
+    cv2.putText(
+        image,
+        status_text,
+        (panel_x + int(220 * scale), y_position),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.75 * scale,
+        status_color,
+        max(1, int(2 * scale))
+    )
+
+
+
     # Display final image
-    cv2.imshow("MediaPipe Finger Detection", image)
+    cv2.imshow("MediaPipe Gesture Recognition", image)
 
     cv2.waitKey(0)
     cv2.destroyAllWindows()
