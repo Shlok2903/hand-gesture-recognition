@@ -97,9 +97,10 @@ def detect_thumb(points):
         if thumb_base_distance > 0 else 0
     )
 
-    thumb_status = (
-        1 if thumb_angle > 140 and thumb_ratio > 1.5 else 0
-    )
+    if thumb_angle > 140 and thumb_ratio > 1.3:
+        thumb_status = 1
+    else:
+        thumb_status = 0
 
     return thumb_status, thumb_angle, thumb_ratio
 
